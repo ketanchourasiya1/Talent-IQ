@@ -63,3 +63,21 @@ export const useEndSession = () => {
 
   return result;
 };
+
+export const useRequestCodeReview = () =>
+  useMutation({
+    mutationKey: ["requestCodeReview"],
+    mutationFn: sessionApi.requestCodeReview,
+    onError: (error) => toast.error(error.response?.data?.message || "Failed to queue AI review"),
+  });
+
+export const useCodeReview = (sessionId, submissionId) =>
+  useQuery({
+    queryKey: ["codeReview", sessionId, submissionId],
+    queryFn: () => sessionApi.getCodeReviewStatus({ sessionId, submissionId }),
+    enabled: Boolean(sessionId && submissionId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "completed" || status === "failed" ? false : 1500;
+    },
+  });

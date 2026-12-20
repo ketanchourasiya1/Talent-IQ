@@ -12,21 +12,21 @@ import { getDifficultyBadgeClass } from "../lib/utils";
 
 function ActiveSessions({ sessions, isLoading, isUserInSession }) {
   return (
-    <div className="lg:col-span-2 card bg-base-100 border-2 border-primary/20 hover:border-primary/30 h-full">
-      <div className="card-body">
+    <div className="lg:col-span-2 surface-panel h-full">
+      <div className="card-body p-5 md:p-6">
         {/* HEADERS SECTION */}
         <div className="flex items-center justify-between mb-6">
           {/* TITLE AND ICON */}
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-gradient-to-br from-primary to-secondary rounded-xl">
-              <ZapIcon className="size-5" />
+            <div className="p-2 bg-primary/10 rounded-lg">
+              <ZapIcon className="size-5 text-primary" />
             </div>
-            <h2 className="text-2xl font-black">Live Sessions</h2>
+            <h2 className="text-lg font-semibold tracking-tight">Live sessions</h2>
           </div>
 
           <div className="flex items-center gap-2">
             <div className="size-2 bg-success rounded-full" />
-            <span className="text-sm font-medium text-success">{sessions.length} active</span>
+            <span className="text-xs font-medium text-success">{sessions.length} active</span>
           </div>
         </div>
 
@@ -40,19 +40,19 @@ function ActiveSessions({ sessions, isLoading, isUserInSession }) {
             sessions.map((session) => (
               <div
                 key={session._id}
-                className="card bg-base-200 border-2 border-base-300 hover:border-primary/50"
+                className="rounded-lg border border-base-300 bg-base-200/60 transition-colors hover:border-primary/40"
               >
-                <div className="flex items-center justify-between gap-4 p-5">
+                <div className="flex items-center justify-between gap-4 p-4">
                   {/* LEFT SIDE */}
                   <div className="flex items-center gap-4 flex-1">
-                    <div className="relative size-14 rounded-xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
-                      <Code2Icon className="size-7 text-white" />
+                    <div className="relative size-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                      <Code2Icon className="size-5 text-primary" />
                       <div className="absolute -top-1 -right-1 size-4 bg-success rounded-full border-2 border-base-100" />
                     </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-2">
-                        <h3 className="font-bold text-lg truncate">{session.problem}</h3>
+                        <h3 className="font-semibold text-base truncate">{session.problem}</h3>
                         <span
                           className={`badge badge-sm ${getDifficultyBadgeClass(
                             session.difficulty

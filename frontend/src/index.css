@@ -10,3 +10,21 @@
     cursor: pointer;
   }
 }
+
+@layer components {
+  .surface-panel {
+    @apply rounded-xl border border-base-300 bg-base-100 shadow-sm;
+  }
+
+  .surface-panel-hover {
+    @apply transition-colors duration-200 hover:border-primary/40;
+  }
+
+  .workspace-surface {
+    background: color-mix(in srgb, var(--color-base-200) 72%, transparent);
+  }
+
+  .workspace-handle {
+    @apply bg-base-300 transition-colors hover:bg-primary/70;
+  }
+}

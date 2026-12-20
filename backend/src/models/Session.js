@@ -35,6 +35,11 @@ const sessionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Supports the dashboard's active-room query and recent-session history.
+sessionSchema.index({ status: 1, createdAt: -1 });
+sessionSchema.index({ participant: 1, status: 1 });
+sessionSchema.index({ host: 1, status: 1 });
+
 const Session = mongoose.model("Session", sessionSchema);
 
 export default Session;

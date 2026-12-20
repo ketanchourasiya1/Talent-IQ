@@ -1,5 +1,8 @@
 import { chatClient, streamClient } from "../lib/stream.js";
 import Session from "../models/Session.js";
+import mongoose from "mongoose";
+
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 export async function createSession(req, res) {
   try {
@@ -7,8 +10,12 @@ export async function createSession(req, res) {
     const userId = req.user._id;
     const clerkId = req.user.clerkId;
 
-    if (!problem || !difficulty) {
+    if (!problem || !difficulty || problem.length > 200) {
       return res.status(400).json({ message: "Problem and difficulty are required" });
+    }
+
+    if (!["easy", "medium", "hard"].includes(difficulty)) {
+      return res.status(400).json({ message: "Invalid difficulty" });
     }
 
     // generate a unique call id for stream video
@@ -79,6 +86,8 @@ export async function getSessionById(req, res) {
   try {
     const { id } = req.params;
 
+    if (!isValidId(id)) return res.status(400).json({ message: "Invalid session id" });
+
     const session = await Session.findById(id)
       .populate("host", "name email profileImage clerkId")
       .populate("participant", "name email profileImage clerkId");
@@ -98,23 +107,29 @@ export async function joinSession(req, res) {
     const userId = req.user._id;
     const clerkId = req.user.clerkId;
 
-    const session = await Session.findById(id);
+    if (!isValidId(id)) return res.status(400).json({ message: "Invalid session id" });
 
-    if (!session) return res.status(404).json({ message: "Session not found" });
+    const existingSession = await Session.findById(id).select("status host participant");
 
-    if (session.status !== "active") {
+    if (!existingSession) return res.status(404).json({ message: "Session not found" });
+
+    if (existingSession.status !== "active") {
       return res.status(400).json({ message: "Cannot join a completed session" });
     }
 
-    if (session.host.toString() === userId.toString()) {
+    if (existingSession.host.toString() === userId.toString()) {
       return res.status(400).json({ message: "Host cannot join their own session as participant" });
     }
 
-    // check if session is already full - has a participant
-    if (session.participant) return res.status(409).json({ message: "Session is full" });
+    // Make the capacity check and write one atomic operation. This prevents two
+    // simultaneous requests from filling the same one-participant slot.
+    const session = await Session.findOneAndUpdate(
+      { _id: id, status: "active", participant: null },
+      { $set: { participant: userId } },
+      { new: true }
+    );
 
-    session.participant = userId;
-    await session.save();
+    if (!session) return res.status(409).json({ message: "Session is full" });
 
     const channel = chatClient.channel("messaging", session.callId);
     await channel.addMembers([clerkId]);

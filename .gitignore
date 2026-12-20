@@ -1,3 +1,19 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Environment and secrets
 .env
+.env.*
+!.env.example
+
+# Build output and tooling artifacts
+dist/
+build/
+.next/
+coverage/
+*.tsbuildinfo
+
+# Logs and local OS files
+*.log
 .DS_Store
+Thumbs.db

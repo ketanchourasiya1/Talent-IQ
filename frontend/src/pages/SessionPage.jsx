@@ -1,15 +1,23 @@
 import { useUser } from "@clerk/clerk-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { useEndSession, useJoinSession, useSessionById } from "../hooks/useSessions";
+import {
+  useCodeReview,
+  useEndSession,
+  useJoinSession,
+  useRequestCodeReview,
+  useSessionById,
+} from "../hooks/useSessions";
+import { sessionApi } from "../api/sessions";
 import { PROBLEMS } from "../data/problems";
 import { executeCode } from "../lib/piston";
 import Navbar from "../components/Navbar";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { getDifficultyBadgeClass } from "../lib/utils";
-import { Loader2Icon, LogOutIcon, PhoneOffIcon } from "lucide-react";
+import { EyeOffIcon, Loader2Icon, LogOutIcon, PhoneOffIcon } from "lucide-react";
 import CodeEditorPanel from "../components/CodeEditorPanel";
 import OutputPanel from "../components/OutputPanel";
+import AIReviewPanel from "../components/AIReviewPanel";
 
 import useStreamClient from "../hooks/useStreamClient";
 import { StreamCall, StreamVideo } from "@stream-io/video-react-sdk";
@@ -24,8 +32,15 @@ function SessionPage() {
 
   const { data: sessionData, isLoading: loadingSession, refetch } = useSessionById(id);
 
-  const joinSessionMutation = useJoinSession();
+  const { mutate: joinSession } = useJoinSession();
   const endSessionMutation = useEndSession();
+  const requestCodeReviewMutation = useRequestCodeReview();
+  const joinAttempted = useRef(false);
+  const proctorQueue = useRef([]);
+  const proctorFlushTimer = useRef(null);
+  const lastFocusLossAt = useRef(0);
+  const [focusChangeCount, setFocusChangeCount] = useState(0);
+  const [submissionId, setSubmissionId] = useState(null);
 
   const session = sessionData?.session;
   const isHost = session?.host?.clerkId === user?.id;
@@ -45,16 +60,90 @@ function SessionPage() {
 
   const [selectedLanguage, setSelectedLanguage] = useState("javascript");
   const [code, setCode] = useState(problemData?.starterCode?.[selectedLanguage] || "");
+  const codeReviewQuery = useCodeReview(id, submissionId);
 
   // auto-join session if user is not already a participant and not the host
   useEffect(() => {
+    joinAttempted.current = false;
+  }, [id]);
+
+  useEffect(() => {
     if (!session || !user || loadingSession) return;
     if (isHost || isParticipant) return;
+    if (joinAttempted.current) return;
 
-    joinSessionMutation.mutate(id, { onSuccess: refetch });
+    joinAttempted.current = true;
+    joinSession(id, { onSuccess: refetch });
 
-    // remove the joinSessionMutation, refetch from dependencies to avoid infinite loop
-  }, [session, user, loadingSession, isHost, isParticipant, id]);
+  }, [session, user, loadingSession, isHost, isParticipant, id, joinSession, refetch]);
+
+  // Collect lightweight client-side signals and send them in small batches.
+  // These signals are evidence only; they do not automatically disqualify anyone.
+  useEffect(() => {
+    if (!id || session?.status !== "active" || (!isHost && !isParticipant)) return;
+
+    const flushEvents = async () => {
+      if (proctorQueue.current.length === 0) return;
+      const events = proctorQueue.current.splice(0, proctorQueue.current.length);
+
+      try {
+        await sessionApi.recordProctorEvents(id, events);
+      } catch (error) {
+        console.warn("Unable to record focus events", error);
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (proctorFlushTimer.current) return;
+      proctorFlushTimer.current = window.setTimeout(() => {
+        proctorFlushTimer.current = null;
+        void flushEvents();
+      }, 2000);
+    };
+
+    const recordEvent = (type) => {
+      const now = Date.now();
+      const isFocusLoss = type === "tab_hidden" || type === "window_blur";
+
+      // Browsers commonly emit both hidden and blur for one tab switch.
+      if (isFocusLoss && now - lastFocusLossAt.current < 750) return;
+      if (isFocusLoss) {
+        lastFocusLossAt.current = now;
+        setFocusChangeCount((count) => count + 1);
+      }
+
+      proctorQueue.current.push({ type, occurredAt: new Date(now).toISOString() });
+      if (proctorQueue.current.length >= 10) {
+        void flushEvents();
+      } else {
+        scheduleFlush();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") recordEvent("tab_hidden");
+    };
+    const handleWindowBlur = () => recordEvent("window_blur");
+    const handleCopy = () => recordEvent("copy");
+    const handlePaste = () => recordEvent("paste");
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleWindowBlur);
+    document.addEventListener("copy", handleCopy);
+    document.addEventListener("paste", handlePaste);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleWindowBlur);
+      document.removeEventListener("copy", handleCopy);
+      document.removeEventListener("paste", handlePaste);
+      if (proctorFlushTimer.current) {
+        window.clearTimeout(proctorFlushTimer.current);
+        proctorFlushTimer.current = null;
+      }
+      void flushEvents();
+    };
+  }, [id, session?.status, isHost, isParticipant]);
 
   // redirect the "participant" when session ends
   useEffect(() => {
@@ -77,11 +166,31 @@ function SessionPage() {
     const starterCode = problemData?.starterCode?.[newLang] || "";
     setCode(starterCode);
     setOutput(null);
+    setSubmissionId(null);
+  };
+
+  const handleRequestReview = () => {
+    if (!output) return;
+
+    requestCodeReviewMutation.mutate(
+      {
+        sessionId: id,
+        language: selectedLanguage,
+        code,
+        testOutput: output.success ? output.output || "" : output.error || "",
+      },
+      {
+        onSuccess: (data) => {
+          setSubmissionId(data.submissionId);
+        },
+      }
+    );
   };
 
   const handleRunCode = async () => {
     setIsRunning(true);
     setOutput(null);
+    setSubmissionId(null);
 
     const result = await executeCode(selectedLanguage, code);
     setOutput(result);
@@ -96,22 +205,22 @@ function SessionPage() {
   };
 
   return (
-    <div className="h-screen bg-base-100 flex flex-col">
+    <div className="h-screen bg-base-200 flex flex-col">
       <Navbar />
 
-      <div className="flex-1">
+      <div className="flex-1 min-h-0 p-2 md:p-3">
         <PanelGroup direction="horizontal">
           {/* LEFT PANEL - CODE EDITOR & PROBLEM DETAILS */}
           <Panel defaultSize={50} minSize={30}>
             <PanelGroup direction="vertical">
               {/* PROBLEM DSC PANEL */}
               <Panel defaultSize={50} minSize={20}>
-                <div className="h-full overflow-y-auto bg-base-200">
+                <div className="h-full overflow-y-auto workspace-surface rounded-lg">
                   {/* HEADER SECTION */}
                   <div className="p-6 bg-base-100 border-b border-base-300">
                     <div className="flex items-start justify-between mb-3">
                       <div>
-                        <h1 className="text-3xl font-bold text-base-content">
+                        <h1 className="text-2xl font-semibold tracking-tight text-base-content">
                           {session?.problem || "Loading..."}
                         </h1>
                         {problemData?.category && (
@@ -124,6 +233,15 @@ function SessionPage() {
                       </div>
 
                       <div className="flex items-center gap-3">
+                        {session?.status === "active" && (
+                          <div
+                            className="flex items-center gap-1.5 text-xs text-base-content/60"
+                            title="Focus changes are recorded for session review"
+                          >
+                            <EyeOffIcon className="w-4 h-4" />
+                            <span>Focus changes: {focusChangeCount}</span>
+                          </div>
+                        )}
                         <span
                           className={`badge badge-lg ${getDifficultyBadgeClass(
                             session?.difficulty
@@ -156,8 +274,8 @@ function SessionPage() {
                   <div className="p-6 space-y-6">
                     {/* problem desc */}
                     {problemData?.description && (
-                      <div className="bg-base-100 rounded-xl shadow-sm p-5 border border-base-300">
-                        <h2 className="text-xl font-bold mb-4 text-base-content">Description</h2>
+                      <div className="surface-panel p-5">
+                        <h2 className="text-base font-semibold mb-4 text-base-content">Description</h2>
                         <div className="space-y-3 text-base leading-relaxed">
                           <p className="text-base-content/90">{problemData.description.text}</p>
                           {problemData.description.notes?.map((note, idx) => (
@@ -171,8 +289,8 @@ function SessionPage() {
 
                     {/* examples section */}
                     {problemData?.examples && problemData.examples.length > 0 && (
-                      <div className="bg-base-100 rounded-xl shadow-sm p-5 border border-base-300">
-                        <h2 className="text-xl font-bold mb-4 text-base-content">Examples</h2>
+                      <div className="surface-panel p-5">
+                        <h2 className="text-base font-semibold mb-4 text-base-content">Examples</h2>
 
                         <div className="space-y-4">
                           {problemData.examples.map((example, idx) => (
@@ -211,8 +329,8 @@ function SessionPage() {
 
                     {/* Constraints */}
                     {problemData?.constraints && problemData.constraints.length > 0 && (
-                      <div className="bg-base-100 rounded-xl shadow-sm p-5 border border-base-300">
-                        <h2 className="text-xl font-bold mb-4 text-base-content">Constraints</h2>
+                      <div className="surface-panel p-5">
+                        <h2 className="text-base font-semibold mb-4 text-base-content">Constraints</h2>
                         <ul className="space-y-2 text-base-content/90">
                           {problemData.constraints.map((constraint, idx) => (
                             <li key={idx} className="flex gap-2">
@@ -227,36 +345,52 @@ function SessionPage() {
                 </div>
               </Panel>
 
-              <PanelResizeHandle className="h-2 bg-base-300 hover:bg-primary transition-colors cursor-row-resize" />
+              <PanelResizeHandle className="h-2 workspace-handle cursor-row-resize" />
 
               <Panel defaultSize={50} minSize={20}>
                 <PanelGroup direction="vertical">
-                  <Panel defaultSize={70} minSize={30}>
+                  <Panel defaultSize={55} minSize={30}>
                     <CodeEditorPanel
                       selectedLanguage={selectedLanguage}
                       code={code}
                       isRunning={isRunning}
                       onLanguageChange={handleLanguageChange}
-                      onCodeChange={(value) => setCode(value)}
+                      onCodeChange={(value) => {
+                        setCode(value);
+                        setSubmissionId(null);
+                      }}
                       onRunCode={handleRunCode}
+                      onRequestReview={handleRequestReview}
+                      canRequestReview={Boolean(output) && !requestCodeReviewMutation.isPending}
+                      isReviewing={requestCodeReviewMutation.isPending}
                     />
                   </Panel>
 
-                  <PanelResizeHandle className="h-2 bg-base-300 hover:bg-primary transition-colors cursor-row-resize" />
+                  <PanelResizeHandle className="h-2 workspace-handle cursor-row-resize" />
 
-                  <Panel defaultSize={30} minSize={15}>
+                  <Panel defaultSize={20} minSize={10}>
                     <OutputPanel output={output} />
+                  </Panel>
+
+                  <PanelResizeHandle className="h-2 workspace-handle cursor-row-resize" />
+
+                  <Panel defaultSize={25} minSize={15}>
+                    <AIReviewPanel
+                      data={codeReviewQuery.data}
+                      isLoading={codeReviewQuery.isLoading}
+                      hasRunCode={Boolean(output)}
+                    />
                   </Panel>
                 </PanelGroup>
               </Panel>
             </PanelGroup>
           </Panel>
 
-          <PanelResizeHandle className="w-2 bg-base-300 hover:bg-primary transition-colors cursor-col-resize" />
+          <PanelResizeHandle className="w-2 workspace-handle cursor-col-resize" />
 
           {/* RIGHT PANEL - VIDEO CALLS & CHAT */}
           <Panel defaultSize={50} minSize={30}>
-            <div className="h-full bg-base-200 p-4 overflow-auto">
+            <div className="h-full workspace-surface rounded-lg p-3 overflow-auto">
               {isInitializingCall ? (
                 <div className="h-full flex items-center justify-center">
                   <div className="text-center">

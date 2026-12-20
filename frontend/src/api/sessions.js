@@ -28,6 +28,22 @@ export const sessionApi = {
     const response = await axiosInstance.post(`/sessions/${id}/end`);
     return response.data;
   },
+  recordProctorEvents: async (id, events) => {
+    const response = await axiosInstance.post(`/sessions/${id}/proctor-events`, { events });
+    return response.data;
+  },
+  requestCodeReview: async ({ sessionId, language, code, testOutput }) => {
+    const response = await axiosInstance.post(`/sessions/${sessionId}/review`, {
+      language,
+      code,
+      testOutput,
+    });
+    return response.data;
+  },
+  getCodeReviewStatus: async ({ sessionId, submissionId }) => {
+    const response = await axiosInstance.get(`/sessions/${sessionId}/review/${submissionId}`);
+    return response.data;
+  },
   getStreamToken: async () => {
     const response = await axiosInstance.get(`/chat/token`);
     return response.data;

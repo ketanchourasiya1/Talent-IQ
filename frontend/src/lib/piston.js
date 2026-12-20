@@ -24,8 +24,11 @@ export async function executeCode(language, code) {
       };
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     const response = await fetch(`${PISTON_API}/execute`, {
       method: "POST",
+      signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
       },
@@ -41,12 +44,9 @@ export async function executeCode(language, code) {
       }),
     });
 
-    if (!response.ok) {
-      return {
-        success: false,
-        error: `HTTP error! status: ${response.status}`,
-      };
-    }
+    clearTimeout(timeout);
+
+    if (!response.ok) return { success: false, error: `Execution service returned ${response.status}` };
 
     const data = await response.json();
 
@@ -68,7 +68,7 @@ export async function executeCode(language, code) {
   } catch (error) {
     return {
       success: false,
-      error: `Failed to execute code: ${error.message}`,
+      error: error.name === "AbortError" ? "Execution timed out after 15 seconds" : `Failed to execute code: ${error.message}`,
     };
   }
 }
